@@ -1,1 +1,58 @@
-asd
+# Builds libstarfish.so for the Maschine+ (glibc 2.35 compatible) and packages the SD-card kit.
+# Run it from the Actions tab (Run workflow), or it runs on every push. The kit zip is under "Artifacts".
+name: Build Maschine+ kit
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout this repository
+        uses: actions/checkout@v4
+
+      - name: Fetch STARFISH and fm1-base
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://github.com/Grandsummoner/starfish.git starfish
+          rm -rf starfish/base
+          git clone --recursive --depth 1 https://github.com/charlesvestal/fm1-base.git starfish/base
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install build tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libfribidi0
+          pip install --quiet pillow ziglang
+
+      - name: Build libstarfish.so
+        run: |
+          set -euo pipefail
+          chmod +x tools/build.sh tools/ccwrap.sh
+          tools/build.sh "$PWD/starfish"
+          # the Maschine+ runs glibc 2.35: nothing newer may be required
+          readelf -V build/libstarfish.so | grep -oE 'GLIBC_[0-9.]+' | sort -uV | tail -1
+
+      - name: Package the kit
+        run: |
+          set -euo pipefail
+          mkdir -p out/starfish-mplus-kit
+          cp build/libstarfish.so host/starfish_mplus.py kit/run.sh kit/README.txt out/starfish-mplus-kit/
+          echo "STARFISH $(git -C starfish rev-parse --short HEAD), fm1-base $(git -C starfish/base rev-parse --short HEAD)" > out/starfish-mplus-kit/VERSIONS.txt
+
+      - name: Upload the kit
+        uses: actions/upload-artifact@v4
+        with:
+          name: starfish-mplus-kit
+          path: out/
