@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""STARFISH on the Maschine+ (step 1): sound, the 240x240 screen on the left display, pads, the buttons and knobs.
+"""STARFISH on the Maschine+ (step 1): sound, the STARFISH screen (scaled to 272x272) on the left display, pads, the buttons and knobs.
 
 Runs on the Maschine+ developer image. It reuses NI's hardware demo (/usr/bin/ni-maschine-plus-demo) for the
 panel's USB protocol and the display, and libstarfish.so (STARFISH's host simulator plus an ALSA audio thread, see
@@ -13,7 +13,7 @@ import argparse, ctypes, importlib.machinery, importlib.util, os, queue, signal,
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEMO = os.environ.get("NI_DEMO", "/usr/bin/ni-maschine-plus-demo")
 KNOB_COUNTS_PER_DETENT = int(os.environ.get("MP_KNOB_COUNTS", "16"))   # the Maschine+ knobs give 1000 counts a turn
-SCREEN_X, SCREEN_Y = 120, 16                                            # the 240x240 screen centred on 480x272
+SCREEN_X, SCREEN_Y = 104, 0                                             # the screen, scaled to 272x272, centred on 480x272
 
 
 def load_demo():

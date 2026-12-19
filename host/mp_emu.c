@@ -170,20 +170,35 @@ __attribute__((visibility("default"))) void mp_lights(uint32_t *v)  /* lit butto
 { pthread_mutex_lock(&mp_lock); v[0] = web_lit_buttons(); v[1] = web_lit_keys(); v[2] = web_dim_buttons(); v[3] = web_dim_keys(); pthread_mutex_unlock(&mp_lock); }
 __attribute__((visibility("default"))) uint32_t mp_blits(void) { return web_blits(); }
 
-/* the 240x240 RGB565 screen into a 32-bit framebuffer at (x0, y0), whole pixels; stride in bytes */
+/* The 240x240 screen (RGB565 with the bytes swapped, as the LCD takes it) scaled to 272x272 with bilinear smoothing
+ * into a 32-bit XRGB framebuffer at (x0, y0); stride in bytes. */
+#define MP_OUT 272u
 __attribute__((visibility("default"))) void mp_blit(uint8_t *fbmem, uint32_t stride, uint32_t x0, uint32_t y0)
 {
+    static uint32_t rgb[240 * 240];
     uint16_t tmp[240 * 240];
-    uint32_t x, y;
+    uint32_t x, y, i;
     pthread_mutex_lock(&mp_lock);
     memcpy(tmp, web_fb(), sizeof tmp);
     pthread_mutex_unlock(&mp_lock);
-    for (y = 0; y < 240; y++) {
+    for (i = 0; i < 240 * 240; i++) {
+        uint16_t p = (uint16_t)((tmp[i] >> 8) | (tmp[i] << 8));
+        uint32_t r = (p >> 11) & 31, g = (p >> 5) & 63, b = p & 31;
+        rgb[i] = (((r << 3) | (r >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | ((b << 3) | (b >> 2));
+    }
+    for (y = 0; y < MP_OUT; y++) {
+        uint32_t fy = (y * 239u * 256u) / (MP_OUT - 1u), sy = fy >> 8, wy = fy & 255u, sy1 = sy < 239u ? sy + 1u : sy;
         uint32_t *row = (uint32_t *)(fbmem + (size_t)(y0 + y) * stride) + x0;
-        for (x = 0; x < 240; x++) {
-            uint16_t p = tmp[y * 240 + x];
-            uint32_t r = (p >> 11) & 31, g = (p >> 5) & 63, b = p & 31;
-            row[x] = ((r << 3 | r >> 2) << 16) | ((g << 2 | g >> 4) << 8) | (b << 3 | b >> 2);
+        for (x = 0; x < MP_OUT; x++) {
+            uint32_t fx = (x * 239u * 256u) / (MP_OUT - 1u), sx = fx >> 8, wx = fx & 255u, sx1 = sx < 239u ? sx + 1u : sx;
+            uint32_t p00 = rgb[sy * 240 + sx], p10 = rgb[sy * 240 + sx1], p01 = rgb[sy1 * 240 + sx], p11 = rgb[sy1 * 240 + sx1];
+            uint32_t out = 0, sh;
+            for (sh = 0; sh <= 16; sh += 8) {
+                uint32_t a0 = (p00 >> sh) & 255u, a1 = (p10 >> sh) & 255u, b0 = (p01 >> sh) & 255u, b1 = (p11 >> sh) & 255u;
+                uint32_t top = a0 * (256u - wx) + a1 * wx, bot = b0 * (256u - wx) + b1 * wx;
+                out |= (((top * (256u - wy) + bot * wy) >> 16) & 255u) << sh;
+            }
+            row[x] = out;
         }
     }
 }
