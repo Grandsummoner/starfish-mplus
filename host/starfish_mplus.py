@@ -6,7 +6,7 @@ panel's USB protocol and the display, and libstarfish.so (STARFISH's host simula
 host/mp_emu.c) for the sound and the screen. The audio runs in a C thread of its own, so Python only handles input,
 lights and the screen.
 
-    python3 starfish_mplus.py [--display left|right] [--gain 0.8]
+    python3 starfish_mplus.py [--display left|right] [--gain 0.8] [--stats 10 --log FILE]
 Quit: Ctrl-C on the keyboard, or hold FILE for 2 seconds."""
 import argparse, ctypes, importlib.machinery, importlib.util, os, queue, signal, sys, threading, time
 
@@ -128,7 +128,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--display", choices=("left", "right"), default="left")
     parser.add_argument("--gain", type=float, default=0.8, help="output level 0..1 (default 0.8)")
+    parser.add_argument("--stats", type=float, default=0, help="log the audio load every N seconds (default: off)")
+    parser.add_argument("--log", default=None, help="write the stats to this file instead of the terminal")
     args = parser.parse_args()
+    logfile = open(args.log, "a", buffering=1) if args.log else None
+
+    def say(text, stats=False):
+        """Important messages go to the terminal and the log; the stats only to the log (or the terminal without one)"""
+        if logfile:
+            logfile.write(text + "\n")
+        if not stats or not logfile:
+            print(text, flush=True)
     nimh = load_demo()
     lib = ctypes.CDLL(os.path.join(HERE, "libstarfish.so"))
     lib.mp_set_gain.argtypes = (ctypes.c_float,)
@@ -147,7 +157,7 @@ def main():
         fb_addr = ctypes.addressof(ctypes.c_char.from_buffer(fb.mm))
         fb.rect(0, 0, fb.width, fb.height, 0)
         fb.flush()
-        print("Display: %s (%s)" % (args.display, fb.name), flush=True)
+        say("Display: %s (%s)" % (args.display, fb.name))
         mapper = Mapper(nimh, lib)
         hid.write_report(nimh.REPORT_COMMAND, nimh.STANDALONE_MODE)
         mapper.report(hid.get_input_report(nimh.REPORT_CONTROLS, nimh.CONTROLS_LENGTH), initial=True)
@@ -173,11 +183,11 @@ def main():
         time.sleep(0.3)
         err = lib.mp_audio_error()
         if err:
-            print("AUDIO FAILED: %s" % AUDIO_ERRORS.get(err, err), flush=True)
+            say("AUDIO FAILED: %s" % AUDIO_ERRORS.get(err, err))
         leds = bytearray(nimh.NUM_LEDS)
         sent = [None, None]
         last_blits = None
-        next_stats = time.monotonic() + 2
+        next_stats = time.monotonic() + (args.stats or 1e9)
         stats = (ctypes.c_uint32 * 5)()
         while not stop.is_set():
             deadline = time.monotonic() + nimh.FRAME_TIME
@@ -190,7 +200,7 @@ def main():
                     raise report
                 mapper.report(report)
             if mapper.file_since is not None and time.monotonic() - mapper.file_since > 2.0:
-                print("FILE held: quitting", flush=True)
+                say("FILE held: quitting")
                 break
             blits = lib.mp_blits()
             if blits != last_blits:
@@ -203,11 +213,11 @@ def main():
                 if part != sent[i]:
                     hid.write_report(report_id, part)
                     sent[i] = part
-            if time.monotonic() >= next_stats:
-                next_stats += 2
+            if args.stats and time.monotonic() >= next_stats:
+                next_stats += args.stats
                 lib.mp_stats(stats)
-                print("audio: load %d%%  worst block %.1f ms (of 2.7)  xruns %d  | app cpu %d%%" %
-                      (stats[2], stats[3] / 1000.0, stats[0], stats[4]), flush=True)
+                say("audio: load %d%%  worst block %.1f ms (of 2.7)  xruns %d  | app cpu %d%%" %
+                    (stats[2], stats[3] / 1000.0, stats[0], stats[4]), stats=True)
     finally:
         signal.signal(signal.SIGINT, signal.SIG_IGN)
         stop.set()
